@@ -262,6 +262,18 @@ mapping: dict[str, TuyaBLECategorySensorMapping] = {
                         "mdi:battery-alert",
                     ],
                 ),
+                # AJOUT ROCLE 09/12/2026 : origine de la derniere action
+                # (DP synthetique 119, voir _raykube_origine dans tuya_ble.py).
+                TuyaBLESensorMapping(
+                    dp_id=119,
+                    description=SensorEntityDescription(
+                        key="origine",
+                        name="Origine",
+                        icon="mdi:gesture-tap",
+                        device_class=SensorDeviceClass.ENUM,
+                        options=["manuel", "smartkey", "application"],
+                    ),
+                ),
             ],
             "j3n6jw2y":  # model e1n2uw7o
             [
@@ -337,8 +349,27 @@ mapping: dict[str, TuyaBLECategorySensorMapping] = {
                     ],
                 ),
             ],
+            "2ufqcqqi":  # K5 Smart Key Box, TuyaOS FD50
+            [
+                TuyaBLEBatteryMapping(
+                    # DP8 residual_electricity, 0-100 %. Reported spontaneously
+                    # in the FD50 V4 status snapshot on connect. (DP9
+                    # battery_state is in the cloud schema but is never reported
+                    # over BLE by this lock, so it is intentionally not mapped.)
+                    dp_id=8,
+                ),
+                TuyaBLESensorMapping(
+                    # DP36 auto_lock_time, seconds before the box relocks.
+                    dp_id=36,
+                    description=SensorEntityDescription(
+                        key="auto_lock_time",
+                        icon="mdi:timer-lock-outline",
+                        entity_category=EntityCategory.DIAGNOSTIC,
+                    ),
+                ),
+            ],
         }
-    ),      
+    ),
     "szjqr": TuyaBLECategorySensorMapping(
         products={
             **dict.fromkeys(

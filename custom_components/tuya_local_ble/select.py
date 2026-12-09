@@ -133,6 +133,20 @@ mapping: dict[str, TuyaBLECategorySelectMapping] = {
                         entity_category=EntityCategory.CONFIG,
                     ),
                 ),
+                TuyaBLESelectMapping(
+                    dp_id=68,
+                    description=SelectEntityDescription(
+                        key="special_function",
+                        name="Calibrate mode",
+                        options=[
+                            "function1",
+                            "function2",
+                            "function3",
+                            "function4",
+                        ],
+                        entity_category=EntityCategory.CONFIG,
+                    ),
+                ),
             ],
             "hc7n0urm":  # Raykube A1 Ultra / A1 Pro Max TuyaOS FD50 lock
             [
@@ -188,6 +202,22 @@ mapping: dict[str, TuyaBLECategorySelectMapping] = {
                         key="beep_volume",
                         options=[
                             "mute",
+                            "high",
+                        ],
+                        entity_category=EntityCategory.CONFIG,
+                    ),
+                ),
+            ],
+            "2ufqcqqi":  # K5 Smart Key Box, TuyaOS FD50
+            [
+                TuyaBLESelectMapping(
+                    dp_id=31,
+                    description=SelectEntityDescription(
+                        key="beep_volume",
+                        options=[
+                            "mute",
+                            "low",
+                            "normal",
                             "high",
                         ],
                         entity_category=EntityCategory.CONFIG,

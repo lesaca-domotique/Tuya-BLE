@@ -214,7 +214,7 @@ global_connect_lock = asyncio.Lock()
 # woken. Connecting to them on a blind retry loop almost never lines up with
 # the short window in which they accept a connection, so for these products
 # each connect attempt waits for a fresh advertisement first.
-ADVERTISEMENT_GATED_PRODUCTS = ("j3n6jw2y", "qymgyczo")
+ADVERTISEMENT_GATED_PRODUCTS = ("j3n6jw2y", "qymgyczo", "2ufqcqqi")
 # Gated locks that do not hang up an idle link themselves. They accept a
 # single BLE connection, so holding it locks out the phone app: release
 # it shortly after each status read or command.
@@ -1446,7 +1446,7 @@ class TuyaBLEDevice:
         DP47 lock-state pushes. Frames it cannot consume exactly fall back to
         the heuristic `_parse_raykube_datapoints_v4`.
         """
-        if self.product_id in ("hc7n0urm", "y2yaegze", "nglqaett", "qymgyczo"):
+        if self.product_id in ("hc7n0urm", "y2yaegze", "nglqaett", "qymgyczo", "2ufqcqqi"):
             if not self._parse_fd50_v4_report(data):
                 self._parse_raykube_datapoints_v4(data)
             return
@@ -1493,12 +1493,12 @@ class TuyaBLEDevice:
                 type.name,
                 value,
             )
-            if self.product_id not in ("hc7n0urm", "y2yaegze"):
+            if self.product_id not in ("hc7n0urm", "y2yaegze", "2ufqcqqi"):
                 self._datapoints._update_from_device(id, time.time(), flags, type, value)
                 datapoints.append(self._datapoints[id])
 
             if (
-                self.product_id in ("hc7n0urm", "y2yaegze")
+                self.product_id in ("hc7n0urm", "y2yaegze", "2ufqcqqi")
                 and type == TuyaBLEDataPointType.DT_RAW
                 and raw_value == b"\x00\x01\x01"
                 and not self._input_expected_responses
@@ -1518,6 +1518,29 @@ class TuyaBLEDevice:
 
         self._fire_callbacks(datapoints)
 
+    def _raykube_origine(self, data: bytes) -> int | None:
+        """AJOUT ROCLE 09/12/2026 : origine de l'action, en DP synthetique 119.
+
+        0 = manuel (cle, bouton) : trame horodatee DP16 (0x10).
+        1 = smartkey : trame horodatee DP20 (0x14), code 05.
+        2 = application (Home Assistant) : trame horodatee DP20, code 04.
+        Trame horodatee : <4 octets> <seq> 00 00 01 <horodatage:4> <dp> ...
+        """
+        if self.product_id != "hc7n0urm" or len(data) < 17:
+            return None
+        if data[5:8] != b"\x00\x00\x01":
+            return None
+        dp_id = data[12]
+        if dp_id == 0x10:
+            return 0
+        if dp_id == 0x14 and data[13] == 0x00:
+            code = data[16]
+            if code == 0x05:
+                return 1
+            if code == 0x04:
+                return 2
+        return None
+
     def _parse_raykube_datapoints_v4(self, data: bytes) -> None:
         """Parse Raykube/TuyaOS FD50 command-style V4 datapoint payloads.
 
@@ -1530,6 +1553,17 @@ class TuyaBLEDevice:
         malformed/unknown frames instead of raising.
         """
         datapoints: list[TuyaBLEDataPoint] = []
+        # AJOUT ROCLE 09/12/2026 : origine de la derniere action (hc7n0urm).
+        origine = self._raykube_origine(data)
+        if origine is not None:
+            self._datapoints._update_from_device(
+                119,
+                time.time(),
+                0,
+                TuyaBLEDataPointType.DT_ENUM,
+                origine,
+            )
+            datapoints.append(self._datapoints[119])
         # CTL20H initial bulk status snapshot.
         # DP8 is battery percentage encoded as a 4-byte Tuya VALUE.
         # DP47 is the physical lock state: 0=locked, 1=unlocked.
@@ -2004,6 +2038,9 @@ class TuyaBLEDevice:
     def _notification_handler(self, _sender: int, data: bytearray) -> None:
         """Handle notification responses."""
         self._last_rx_time = time.monotonic()
+        if bytes(data) == getattr(self, "_last_notify_packet", None):
+            return
+        self._last_notify_packet = bytes(data)
 
         pos: int = 0
         packet_num: int
@@ -2079,7 +2116,7 @@ class TuyaBLEDevice:
             data += pack(">BBB", dp.id, int(dp.type.value), len(value))
             data += value
 
-        if self.product_id in ("hc7n0urm", "y2yaegze", "nglqaett", "qymgyczo"):
+        if self.product_id in ("hc7n0urm", "y2yaegze", "nglqaett", "qymgyczo", "2ufqcqqi"):
             if 6 in datapoint_ids:
                 # Raykube A1 Ultra / TuyaOS FD50 remote unlock command captured
                 # from the official app. It is built from the per-device
@@ -2210,7 +2247,9 @@ class TuyaBLEDevice:
         prefix = check[2:4]
         check_code = check[4:12]
         check_key = check[13:17]
-        return b"\x00\x00\x00\x00\x01\x47\x00\x00\x13" + prefix + b"\x00\x01" + check_code + b"\x01" + check_key + b"\x00\x01"
+        # The member ID comes from ble_unlock_check; it is not always 0x0001.
+        member_id = check[0:2]
+        return b"\x00\x00\x00\x00\x01\x47\x00\x00\x13" + prefix + member_id + check_code + b"\x01" + check_key + b"\x00\x01"
 
     def _build_raykube_v4_enum_data(self, dp_id: int) -> bytes:
         """Build a Raykube/TuyaOS FD50 one-byte V4 enum write."""
@@ -2263,7 +2302,7 @@ class TuyaBLEDevice:
 
     async def _send_datapoints(self, datapoint_ids: list[int]) -> None:
         """Send new values of datapoints to the device."""
-        if self.product_id in ("hc7n0urm", "y2yaegze", "nglqaett", "qymgyczo") and 6 in datapoint_ids:
+        if self.product_id in ("hc7n0urm", "y2yaegze", "nglqaett", "qymgyczo", "2ufqcqqi") and 6 in datapoint_ids:
             # This battery lock may be disconnected after Home Assistant startup,
             # so protocol_version can still be unknown here. The FD50 V4 path
             # establishes BLE connection and performs DEVICE_INFO/PAIR on demand.
@@ -2274,12 +2313,12 @@ class TuyaBLEDevice:
         if self.product_id == "nglqaett" and set(datapoint_ids).issubset({31, 33, 36}):
             await self._send_datapoints_v3(datapoint_ids)
             return
-        if self.product_id in ("hc7n0urm", "y2yaegze", "qymgyczo") and 46 in datapoint_ids:
+        if self.product_id in ("hc7n0urm", "y2yaegze", "qymgyczo", "2ufqcqqi") and 46 in datapoint_ids:
             # Candidate physical lock command; allow on-demand connect.
             await self._send_datapoints_v3(datapoint_ids)
             self.release_idle_link_soon()
             return
-        if self.product_id in ("hc7n0urm", "y2yaegze") and set(datapoint_ids).issubset({31, 48}):
+        if self.product_id in ("hc7n0urm", "y2yaegze", "2ufqcqqi") and set(datapoint_ids).issubset({31, 48}):
             # Beep volume and lock direction use the same command-style V4
             # write framing as DP46 and must be allowed before protocol_version
             # is known on sleepy battery locks.
