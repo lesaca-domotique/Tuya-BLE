@@ -1523,9 +1523,9 @@ class TuyaBLEDevice:
     # Ne repose que sur ce qui arrive a chaque fois, au moment meme :
     #   application : Home Assistant envoie l'ordre (_raykube_note_commande) ;
     #   smartkey    : la serrure envoie DP71 alors que Home Assistant n'a
-    #                 envoye aucun ordre depuis 30 s ;
-    #   manuel      : l'etat change sans ordre ni smartkey depuis 30 s.
-    RAYKUBE_FENETRE_S = 30.0
+    #                 envoye aucun ordre depuis 20 s ;
+    #   manuel      : l'etat change sans ordre ni smartkey depuis 20 s.
+    RAYKUBE_FENETRE_S = 20.0
 
     def _raykube_pose_origine(self, origine: int) -> TuyaBLEDataPoint:
         self._datapoints._update_from_device(
