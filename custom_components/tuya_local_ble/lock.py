@@ -19,6 +19,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.restore_state import RestoreEntity  # AJOUT ROCLE 10/12/2026
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from homeassistant.const import (
@@ -299,7 +300,7 @@ def get_mapping_by_device(device: TuyaBLEDevice) -> list[TuyaBLECategoryLockMapp
         return []
 
 
-class TuyaBLELock(TuyaBLEEntity, LockEntity):
+class TuyaBLELock(TuyaBLEEntity, LockEntity, RestoreEntity):  # MODIF ROCLE 10/12/2026 : + RestoreEntity
     """Representation of a Tuya BLE Lock."""
 
     def __init__(
@@ -339,6 +340,25 @@ class TuyaBLELock(TuyaBLEEntity, LockEntity):
         while not self._keep_connect_stop.wait(self._mapping.keep_connect_timer):
             if self._datapoint_nop:
                 self._hass.create_task(self._datapoint_nop.set_value(True))
+
+    async def async_added_to_hass(self) -> None:
+        """AJOUT ROCLE 10/12/2026 : apres un redemarrage, reprendre le dernier
+        etat connu. Les Raykube ne redonnent leur etat qu'au prochain mouvement :
+        sans cela, la serrure reste « inconnue » jusque-la."""
+        await super().async_added_to_hass()
+        if self._device.product_id != "hc7n0urm" or self._current_state != STATE_UNKNOWN:
+            return
+        dernier = await self.async_get_last_state()
+        if dernier is None:
+            return
+        if dernier.state == LockState.LOCKED:
+            self._current_state = LockState.LOCKED
+        elif dernier.state == LockState.UNLOCKED:
+            self._current_state = LockState.UNLOCKED
+        else:
+            return
+        self._update_attrs()
+        self.async_write_ha_state()
 
     async def async_will_remove_from_hass(self) -> None:
         """Stop keepalive thread when the entity is removed/reloaded."""
