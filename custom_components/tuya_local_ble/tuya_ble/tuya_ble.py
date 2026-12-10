@@ -1518,28 +1518,56 @@ class TuyaBLEDevice:
 
         self._fire_callbacks(datapoints)
 
-    def _raykube_origine(self, data: bytes) -> int | None:
-        """AJOUT ROCLE 09/12/2026 : origine de l'action, en DP synthetique 119.
+    # MODIF ROCLE 10/12/2026 : origine de la derniere action, DP synthetique 119.
+    # 0 = manuel (deduit), 1 = smartkey, 2 = application (Home Assistant).
+    # Ne repose que sur ce qui arrive a chaque fois, au moment meme :
+    #   application : Home Assistant envoie l'ordre (_raykube_note_commande) ;
+    #   smartkey    : la serrure envoie DP71 alors que Home Assistant n'a
+    #                 envoye aucun ordre depuis 30 s ;
+    #   manuel      : l'etat change sans ordre ni smartkey depuis 30 s.
+    RAYKUBE_FENETRE_S = 30.0
 
-        0 = manuel (cle, bouton) : trame horodatee DP16 (0x10).
-        1 = smartkey : trame horodatee DP20 (0x14), code 05.
-        2 = application (Home Assistant) : trame horodatee DP20, code 04.
-        Trame horodatee : <4 octets> <seq> 00 00 01 <horodatage:4> <dp> ...
-        """
-        if self.product_id != "hc7n0urm" or len(data) < 17:
+    def _raykube_pose_origine(self, origine: int) -> TuyaBLEDataPoint:
+        self._datapoints._update_from_device(
+            119, time.time(), 0, TuyaBLEDataPointType.DT_ENUM, origine
+        )
+        return self._datapoints[119]
+
+    def _raykube_note_commande(self) -> None:
+        """Home Assistant envoie un ordre de verrouillage ou deverrouillage."""
+        if self.product_id != "hc7n0urm":
+            return
+        self._raykube_commande_ts = time.time()
+        self._fire_callbacks([self._raykube_pose_origine(2)])
+
+    def _raykube_smartkey(self, data: bytes) -> TuyaBLEDataPoint | None:
+        """DP71 recu (trame <4> <seq> 00 00 47 ...) sans ordre recent de HA."""
+        if self.product_id != "hc7n0urm" or len(data) < 8:
             return None
-        if data[5:8] != b"\x00\x00\x01":
+        if data[5:8] != b"\x00\x00\x47":
             return None
-        dp_id = data[12]
-        if dp_id == 0x10:
-            return 0
-        if dp_id == 0x14 and data[13] == 0x00:
-            code = data[16]
-            if code == 0x05:
-                return 1
-            if code == 0x04:
-                return 2
-        return None
+        maintenant = time.time()
+        if maintenant - getattr(self, "_raykube_commande_ts", 0.0) < self.RAYKUBE_FENETRE_S:
+            return None  # echo de notre propre deverrouillage
+        self._raykube_smartkey_ts = maintenant
+        return self._raykube_pose_origine(1)
+
+    def _raykube_etat_change(self, verrouillee: bool) -> TuyaBLEDataPoint | None:
+        """Changement d'etat sans ordre ni smartkey recents : manuel."""
+        if self.product_id != "hc7n0urm":
+            return None
+        precedent = getattr(self, "_raykube_dernier_etat", None)
+        self._raykube_dernier_etat = verrouillee
+        if precedent is None or precedent == verrouillee:
+            return None
+        maintenant = time.time()
+        recent = max(
+            getattr(self, "_raykube_commande_ts", 0.0),
+            getattr(self, "_raykube_smartkey_ts", 0.0),
+        )
+        if maintenant - recent < self.RAYKUBE_FENETRE_S:
+            return None
+        return self._raykube_pose_origine(0)
 
     def _parse_raykube_datapoints_v4(self, data: bytes) -> None:
         """Parse Raykube/TuyaOS FD50 command-style V4 datapoint payloads.
@@ -1553,17 +1581,12 @@ class TuyaBLEDevice:
         malformed/unknown frames instead of raising.
         """
         datapoints: list[TuyaBLEDataPoint] = []
-        # AJOUT ROCLE 09/12/2026 : origine de la derniere action (hc7n0urm).
-        origine = self._raykube_origine(data)
-        if origine is not None:
-            self._datapoints._update_from_device(
-                119,
-                time.time(),
-                0,
-                TuyaBLEDataPointType.DT_ENUM,
-                origine,
-            )
-            datapoints.append(self._datapoints[119])
+        # MODIF ROCLE 10/12/2026 : origine de la derniere action (hc7n0urm).
+        # Plus de lecture des « fiches » horodatees (DP16, DP20) : elles arrivent
+        # en retard ou jamais. Smartkey = DP71 recu sans ordre de Home Assistant.
+        dp_origine = self._raykube_smartkey(data)
+        if dp_origine is not None:
+            datapoints.append(dp_origine)
         # CTL20H initial bulk status snapshot.
         # DP8 is battery percentage encoded as a 4-byte Tuya VALUE.
         # DP47 is the physical lock state: 0=locked, 1=unlocked.
@@ -1665,6 +1688,10 @@ class TuyaBLEDevice:
                         1 if value else 0,
                     )
                     datapoints.append(self._datapoints[118])
+                    # AJOUT ROCLE 10/12/2026 : manuel deduit (hc7n0urm).
+                    dp_manuel = self._raykube_etat_change(not value)
+                    if dp_manuel is not None:
+                        datapoints.append(dp_manuel)
                     parsed_ranges.append((pos, typed_next_pos))
                     pos = typed_next_pos
                     continue
@@ -2302,6 +2329,9 @@ class TuyaBLEDevice:
 
     async def _send_datapoints(self, datapoint_ids: list[int]) -> None:
         """Send new values of datapoints to the device."""
+        # AJOUT ROCLE 10/12/2026 : origine « application », posee a l'envoi.
+        if self.product_id == "hc7n0urm" and (6 in datapoint_ids or 46 in datapoint_ids):
+            self._raykube_note_commande()
         if self.product_id in ("hc7n0urm", "y2yaegze", "nglqaett", "qymgyczo", "2ufqcqqi") and 6 in datapoint_ids:
             # This battery lock may be disconnected after Home Assistant startup,
             # so protocol_version can still be unknown here. The FD50 V4 path

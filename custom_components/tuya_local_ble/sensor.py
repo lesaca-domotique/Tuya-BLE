@@ -262,8 +262,9 @@ mapping: dict[str, TuyaBLECategorySensorMapping] = {
                         "mdi:battery-alert",
                     ],
                 ),
-                # AJOUT ROCLE 09/12/2026 : origine de la derniere action
-                # (DP synthetique 119, voir _raykube_origine dans tuya_ble.py).
+                # AJOUT ROCLE 09/12/2026, MODIF ROCLE 10/12/2026 : origine de la
+                # derniere action (DP synthetique 119, voir _raykube_* dans
+                # tuya_ble.py). Attribut « horodatage » : heure de l'origine.
                 TuyaBLESensorMapping(
                     dp_id=119,
                     description=SensorEntityDescription(
@@ -636,6 +637,12 @@ class TuyaBLESensor(TuyaBLEEntity, SensorEntity):
             self._mapping.getter(self)
         else:
             datapoint = self._device.datapoints[self._mapping.dp_id]
+            # AJOUT ROCLE 10/12/2026 : heure de l'origine (DP synthetique 119),
+            # pour que LeSaCa voie chaque nouvelle action, meme d'origine identique.
+            if datapoint and self._mapping.dp_id == 119:
+                self._attr_extra_state_attributes = {
+                    "horodatage": round(datapoint.timestamp, 3)
+                }
             if datapoint:
                 if datapoint.type == TuyaBLEDataPointType.DT_ENUM:
                     if self.entity_description.options is not None:
