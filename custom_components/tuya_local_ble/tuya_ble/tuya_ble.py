@@ -1520,6 +1520,12 @@ class TuyaBLEDevice:
                     1,
                 )
                 datapoints.append(self._datapoints[118])
+                # AJOUT ROCLE 17/12/2026 : origine aussi pour ce chemin
+                # (evenement brut recu a la reconnexion : deverrouillee).
+                if self.product_id == "hc7n0urm":
+                    dp_manuel = self._raykube_etat_change(False)
+                    if dp_manuel is not None:
+                        datapoints.append(dp_manuel)
             pos = next_pos
 
         self._fire_callbacks(datapoints)
@@ -1649,6 +1655,12 @@ class TuyaBLEDevice:
                         state_raw,
                     )
                     datapoints.append(self._datapoints[118])
+                    # AJOUT ROCLE 17/12/2026 : origine aussi pour le bilan d'etat
+                    # (reconnexion, apres un ordre). Pas de reverrouillage auto
+                    # chez Michel : un changement ici sans ordre recent = manuel.
+                    dp_manuel = self._raykube_etat_change(not bool(state_raw))
+                    if dp_manuel is not None:
+                        datapoints.append(dp_manuel)
         pos = 0
         parsed_ranges: list[tuple[int, int]] = []
 
