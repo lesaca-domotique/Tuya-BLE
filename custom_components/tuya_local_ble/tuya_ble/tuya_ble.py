@@ -1433,6 +1433,12 @@ class TuyaBLEDevice:
                     1 if value else 0,
                 )
                 datapoints.append(self._datapoints[118])
+                # AJOUT ROCLE 17/12/2026 : origine « manuel » aussi pour un DP47
+                # lu par ce decodeur strict (le tour de cle du 17/12 21h15 est
+                # arrive ici, et non par _parse_raykube_datapoints_v4).
+                dp_manuel = self._raykube_etat_change(not value)
+                if dp_manuel is not None:
+                    datapoints.append(dp_manuel)
 
         self._fire_callbacks(datapoints)
         return True
