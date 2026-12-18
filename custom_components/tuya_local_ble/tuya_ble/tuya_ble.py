@@ -1538,11 +1538,14 @@ class TuyaBLEDevice:
     #                 envoye aucun ordre depuis 20 s ;
     #   manuel      : l'etat change sans ordre ni smartkey depuis 20 s.
     RAYKUBE_FENETRE_S = 20.0
-    # AJOUT ROCLE 18/12/2026 : apres un ordre de LeSaCa, aucun changement d'etat
-    # n'est « manuel » pendant 120 s apres la FIN de l'envoi. La Skis room (relais
-    # Bluetooth) rapporte son nouvel etat tard, parfois apres un etat perime :
-    # 20 s ne suffisaient pas. La smartkey garde sa fenetre de 20 s.
-    RAYKUBE_FENETRE_ORDRE_S = 120.0
+    # MODIF ROCLE 18/12/2026 : un ordre de LeSaCa a une CIBLE (verrouillee ou
+    # deverrouillee). Il reste « en attente » jusqu'a ce que la serrure arrive a
+    # cette cible : ce changement-la est LeSaCa, quel que soit le temps mis
+    # (relais Bluetooth de la Skis room). Des que la cible est atteinte, l'ordre
+    # est termine : tout changement suivant est juge normalement (manuel).
+    # Garde-fou seulement si la serrure n'arrive jamais a la cible (porte mal
+    # fermee) : l'ordre est abandonne 60 s apres la fin de l'envoi.
+    RAYKUBE_ORDRE_MAX_S = 60.0
 
     def _raykube_pose_origine(self, origine: int) -> TuyaBLEDataPoint:
         self._datapoints._update_from_device(
@@ -1550,11 +1553,12 @@ class TuyaBLEDevice:
         )
         return self._datapoints[119]
 
-    def _raykube_note_commande(self) -> None:
+    def _raykube_note_commande(self, cible: bool | None = None) -> None:
         """Home Assistant envoie un ordre de verrouillage ou deverrouillage."""
         if self.product_id != "hc7n0urm":
             return
         self._raykube_commande_ts = time.time()
+        self._raykube_cible = cible  # MODIF ROCLE 18/12/2026 : True = verrouiller
         self._fire_callbacks([self._raykube_pose_origine(2)])
 
     def _raykube_smartkey(self, data: bytes) -> TuyaBLEDataPoint | None:
@@ -1572,22 +1576,42 @@ class TuyaBLEDevice:
         return self._raykube_pose_origine(1)
 
     def _raykube_etat_change(self, verrouillee: bool) -> TuyaBLEDataPoint | None:
-        """Changement d'etat sans ordre ni smartkey recents : manuel."""
+        """Origine d'un changement d'etat (MODIF ROCLE 18/12/2026).
+
+        - vers la cible d'un ordre de LeSaCa en attente : LeSaCa, ordre termine ;
+        - dans l'autre sens pendant l'envoi : rapport perime, ignore ;
+        - sinon : smartkey si DP71 recu depuis moins de 20 s, manuel autrement.
+        """
         if self.product_id != "hc7n0urm":
             return None
         precedent = getattr(self, "_raykube_dernier_etat", None)
         self._raykube_dernier_etat = verrouillee
         if precedent is None or precedent == verrouillee:
             return None
-        if getattr(self, "_raykube_envoi_en_cours", False):
-            return None  # MODIF ROCLE 18/12/2026 : ordre de LeSaCa en cours
         maintenant = time.time()
-        # MODIF ROCLE 18/12/2026 : fenetre de 120 s apres un ordre de LeSaCa,
-        # 20 s apres une smartkey.
-        if maintenant - getattr(self, "_raykube_commande_ts", 0.0) < self.RAYKUBE_FENETRE_ORDRE_S:
+        cible = getattr(self, "_raykube_cible", None)
+        en_cours = getattr(self, "_raykube_envoi_en_cours", False)
+        if cible is not None and not en_cours and (
+            maintenant - getattr(self, "_raykube_commande_ts", 0.0)
+            >= self.RAYKUBE_ORDRE_MAX_S
+        ):
+            cible = self._raykube_cible = None  # ordre abandonne
+        if en_cours:
+            # Pendant l'envoi, tout vient de l'ordre : la cible est LeSaCa,
+            # l'autre sens est un rapport perime.
+            if cible is not None and verrouillee == cible:
+                return self._raykube_pose_origine(2)
+            _LOGGER.debug("%s: etat oppose pendant l'envoi, ignore", self.address)
             return None
+        if cible is not None:
+            if verrouillee == cible:
+                self._raykube_cible = None  # cible atteinte : ordre termine
+                _LOGGER.debug("%s: origine LeSaCa (cible atteinte)", self.address)
+                return self._raykube_pose_origine(2)
+            self._raykube_cible = None  # tourne dans l'autre sens : pas LeSaCa
         if maintenant - getattr(self, "_raykube_smartkey_ts", 0.0) < self.RAYKUBE_FENETRE_S:
             return None
+        _LOGGER.debug("%s: origine manuel", self.address)
         return self._raykube_pose_origine(0)
 
     def _parse_raykube_datapoints_v4(self, data: bytes) -> None:
@@ -2358,7 +2382,7 @@ class TuyaBLEDevice:
         """Send new values of datapoints to the device."""
         # AJOUT ROCLE 10/12/2026 : origine « application », posee a l'envoi.
         if self.product_id == "hc7n0urm" and (6 in datapoint_ids or 46 in datapoint_ids):
-            self._raykube_note_commande()
+            self._raykube_note_commande(46 in datapoint_ids)  # 46 = verrouiller, 6 = deverrouiller
             # MODIF ROCLE 18/12/2026 : la fenetre de 20 s repart aussi a la FIN
             # de l'envoi. Par le proxy de la Skis room, la connexion peut durer
             # plus de 20 s : l'etat arrivait apres la fenetre et l'origine
@@ -2371,6 +2395,9 @@ class TuyaBLEDevice:
             finally:
                 self._raykube_envoi_en_cours = False
                 self._raykube_commande_ts = time.time()
+                # Cible deja atteinte pendant l'envoi : l'ordre est termine.
+                if getattr(self, "_raykube_dernier_etat", None) == getattr(self, "_raykube_cible", None):
+                    self._raykube_cible = None
             return
         await self._send_datapoints_corps(datapoint_ids)
 
