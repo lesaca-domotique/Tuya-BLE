@@ -1543,9 +1543,8 @@ class TuyaBLEDevice:
     # cette cible : ce changement-la est LeSaCa, quel que soit le temps mis
     # (relais Bluetooth de la Skis room). Des que la cible est atteinte, l'ordre
     # est termine : tout changement suivant est juge normalement (manuel).
-    # Garde-fou seulement si la serrure n'arrive jamais a la cible (porte mal
-    # fermee) : l'ordre est abandonne 60 s apres la fin de l'envoi.
-    RAYKUBE_ORDRE_MAX_S = 60.0
+    # Aucune minuterie : l'ordre se termine quand la cible est atteinte, quand
+    # un nouvel ordre part, ou quand une smartkey est utilisee.
 
     def _raykube_pose_origine(self, origine: int) -> TuyaBLEDataPoint:
         self._datapoints._update_from_device(
@@ -1573,6 +1572,7 @@ class TuyaBLEDevice:
         if maintenant - getattr(self, "_raykube_commande_ts", 0.0) < self.RAYKUBE_FENETRE_S:
             return None  # echo de notre propre deverrouillage
         self._raykube_smartkey_ts = maintenant
+        self._raykube_cible = None  # MODIF ROCLE 18/12/2026 : la smartkey termine un ordre en attente
         return self._raykube_pose_origine(1)
 
     def _raykube_etat_change(self, verrouillee: bool) -> TuyaBLEDataPoint | None:
@@ -1591,11 +1591,6 @@ class TuyaBLEDevice:
         maintenant = time.time()
         cible = getattr(self, "_raykube_cible", None)
         en_cours = getattr(self, "_raykube_envoi_en_cours", False)
-        if cible is not None and not en_cours and (
-            maintenant - getattr(self, "_raykube_commande_ts", 0.0)
-            >= self.RAYKUBE_ORDRE_MAX_S
-        ):
-            cible = self._raykube_cible = None  # ordre abandonne
         if en_cours:
             # Pendant l'envoi, tout vient de l'ordre : la cible est LeSaCa,
             # l'autre sens est un rapport perime.
