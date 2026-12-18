@@ -16,6 +16,7 @@ from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 
 from .tuya_ble import TuyaBLEDevice
+from .tuya_ble.tuya_ble import enregistrer_tache_de_fond  # AJOUT ROCLE 18/12/2026
 
 from .keyman import HASSTuyaBLEDeviceManager
 from .const import CONF_KEEP_CONNECTED, CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL, DOMAIN
@@ -182,7 +183,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             now = time.monotonic()
             if now - last_raykube_advertisement_update >= 15:
                 last_raykube_advertisement_update = now
-                hass.async_create_task(_async_update_raykube_from_advertisement())
+                enregistrer_tache_de_fond(  # MODIF ROCLE 18/12/2026
+                    device,
+                    hass.async_create_task(_async_update_raykube_from_advertisement()),
+                )
 
     entry.async_on_unload(
         bluetooth.async_register_callback(
@@ -218,6 +222,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         initial_update_task = entry.async_create_background_task(
             hass, _async_initial_update(), f"{DOMAIN}_status_{address}"
         )
+        enregistrer_tache_de_fond(device, initial_update_task)  # AJOUT ROCLE 18/12/2026
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
 
     async def _async_stop(event: Event) -> None:

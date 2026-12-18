@@ -210,6 +210,38 @@ class TuyaBLEDataPoints:
 
 global_connect_lock = asyncio.Lock()
 
+# AJOUT ROCLE 18/12/2026 : un ordre passe DEVANT les connexions de fond.
+# Au demarrage de Home Assistant, chaque appareil lance en tache de fond une
+# connexion pour lire son etat. Si un appareil n'est pas encore joignable
+# (ex. Skis room, par le relais ESPHome qui se reconnecte apres le demarrage),
+# sa tentative insiste et bloque les connexions (verrou de l'appareil et
+# verrou global) : le premier ordre de LeSaCa attendait la fin de cette
+# tentative. Desormais, quand un ordre part, les connexions de fond qui n'ont
+# pas encore abouti sont annulees ; elles seront relancees par la prochaine
+# annonce Bluetooth de l'appareil.
+_taches_de_fond: dict = {}
+
+
+def enregistrer_tache_de_fond(device, tache) -> None:
+    """Note une connexion de fond d'un appareil (appele par __init__.py)."""
+    taches = _taches_de_fond.setdefault(device, set())
+    taches.add(tache)
+    tache.add_done_callback(taches.discard)
+
+
+def _annuler_connexions_de_fond() -> None:
+    """Annule les connexions de fond pas encore abouties (aucune liaison)."""
+    for device, taches in list(_taches_de_fond.items()):
+        if getattr(device, "_client", None) is not None:
+            continue  # liaison deja en place : on ne touche a rien
+        for tache in list(taches):
+            if not tache.done():
+                _LOGGER.debug(
+                    "%s: connexion de fond annulee : un ordre passe devant",
+                    getattr(device, "address", "?"),
+                )
+                tache.cancel()
+
 # Battery locks that sleep most of the time and only advertise briefly when
 # woken. Connecting to them on a blind retry loop almost never lines up with
 # the short window in which they accept a connection, so for these products
@@ -2375,6 +2407,7 @@ class TuyaBLEDevice:
 
     async def _send_datapoints(self, datapoint_ids: list[int]) -> None:
         """Send new values of datapoints to the device."""
+        _annuler_connexions_de_fond()  # AJOUT ROCLE 18/12/2026
         # AJOUT ROCLE 10/12/2026 : origine « application », posee a l'envoi.
         if self.product_id == "hc7n0urm" and (6 in datapoint_ids or 46 in datapoint_ids):
             self._raykube_note_commande(46 in datapoint_ids)  # 46 = verrouiller, 6 = deverrouiller
