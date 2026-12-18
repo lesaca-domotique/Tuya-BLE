@@ -221,6 +221,22 @@ global_connect_lock = asyncio.Lock()
 # annonce Bluetooth de l'appareil.
 _taches_de_fond: dict = {}
 
+# AJOUT ROCLE 18/12/2026 : serrures INDEPENDANTES. Le verrou de connexion
+# etait commun a tous les appareils ; il ne sert qu'a ne pas faire deux
+# connexions en meme temps sur le MEME recepteur Bluetooth. Desormais un
+# verrou par recepteur (« source » : le Bluetooth du Raspberry, ou un relais
+# ESPHome) : l'appartement (Raspberry) et la Skis room (relais) ne
+# s'attendent plus.
+_verrous_par_recepteur: dict = {}
+
+
+def _verrou_du_recepteur(ble_device) -> asyncio.Lock:
+    details = getattr(ble_device, "details", None)
+    source = details.get("source") if isinstance(details, dict) else None
+    if not source:
+        return global_connect_lock
+    return _verrous_par_recepteur.setdefault(source, asyncio.Lock())
+
 
 def enregistrer_tache_de_fond(device, tache) -> None:
     """Note une connexion de fond d'un appareil (appele par __init__.py)."""
@@ -229,11 +245,14 @@ def enregistrer_tache_de_fond(device, tache) -> None:
     tache.add_done_callback(taches.discard)
 
 
-def _annuler_connexions_de_fond() -> None:
-    """Annule les connexions de fond pas encore abouties (aucune liaison)."""
-    for device, taches in list(_taches_de_fond.items()):
-        if getattr(device, "_client", None) is not None:
-            continue  # liaison deja en place : on ne touche a rien
+def _annuler_connexions_de_fond(device) -> None:
+    """Annule les connexions de fond de CET appareil pas encore abouties.
+
+    MODIF ROCLE 18/12/2026 : seulement celles de l'appareil qui recoit l'ordre
+    (les autres serrures ne sont plus touchees : elles sont independantes).
+    """
+    taches = _taches_de_fond.get(device)
+    if taches and getattr(device, "_client", None) is None:
         for tache in list(taches):
             if not tache.done():
                 _LOGGER.debug(
@@ -808,7 +827,7 @@ class TuyaBLEDevice:
                         )
                         continue
                 try:
-                    async with global_connect_lock:
+                    async with _verrou_du_recepteur(self._ble_device):  # MODIF ROCLE 18/12/2026
                         _LOGGER.debug(
                             "%s: Connecting; RSSI: %s", self.address, self.rssi
                         )
@@ -2407,7 +2426,7 @@ class TuyaBLEDevice:
 
     async def _send_datapoints(self, datapoint_ids: list[int]) -> None:
         """Send new values of datapoints to the device."""
-        _annuler_connexions_de_fond()  # AJOUT ROCLE 18/12/2026
+        _annuler_connexions_de_fond(self)  # AJOUT ROCLE 18/12/2026
         # AJOUT ROCLE 10/12/2026 : origine « application », posee a l'envoi.
         if self.product_id == "hc7n0urm" and (6 in datapoint_ids or 46 in datapoint_ids):
             self._raykube_note_commande(46 in datapoint_ids)  # 46 = verrouiller, 6 = deverrouiller
