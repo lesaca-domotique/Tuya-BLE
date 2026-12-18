@@ -471,10 +471,21 @@ class TuyaBLELock(TuyaBLEEntity, LockEntity, RestoreEntity):  # MODIF ROCLE 10/1
             return
 
         if self._device.product_id in ("hc7n0urm", "y2yaegze", "2ufqcqqi") and self._target_state == LockState.UNLOCKED:
-            await datapoint.set_value(True)
-            self._current_state = LockState.UNLOCKED
-            self._commanded = False
+            # MODIF ROCLE 18/12/2026 : plus d'etat « deverrouillee » suppose des
+            # l'envoi de l'ordre (le moteur n'a pas encore tourne) : l'etat reste
+            # l'ancien, affiche « en cours de deverrouillage », jusqu'a ce que la
+            # serrure annonce son nouvel etat (update_device_state).
+            self._commanded = True
             self._isjammed = False
+            self._update_attrs()
+            self.async_write_ha_state()
+            try:
+                await datapoint.set_value(True)
+            except Exception:
+                self._commanded = False  # ordre non parti : on n'affiche plus « en cours »
+                self._update_attrs()
+                self.async_write_ha_state()
+                raise
             self._update_attrs()
             self.async_write_ha_state()
             # These locks auto-relock after `auto_lock_time` but do not push a
@@ -486,10 +497,19 @@ class TuyaBLELock(TuyaBLEEntity, LockEntity, RestoreEntity):  # MODIF ROCLE 10/1
             return
 
         if self._device.product_id in ("hc7n0urm", "y2yaegze", "2ufqcqqi") and self._target_state == LockState.LOCKED:
-            await datapoint.set_value(True)
-            self._current_state = LockState.LOCKED
-            self._commanded = False
+            # MODIF ROCLE 18/12/2026 : idem pour verrouiller (« en cours de
+            # verrouillage » jusqu'a l'annonce de la serrure).
+            self._commanded = True
             self._isjammed = False
+            self._update_attrs()
+            self.async_write_ha_state()
+            try:
+                await datapoint.set_value(True)
+            except Exception:
+                self._commanded = False  # ordre non parti : on n'affiche plus « en cours »
+                self._update_attrs()
+                self.async_write_ha_state()
+                raise
             self._update_attrs()
             self.async_write_ha_state()
             return
@@ -552,7 +572,12 @@ class TuyaBLELock(TuyaBLEEntity, LockEntity, RestoreEntity):  # MODIF ROCLE 10/1
                 self._current_state = LockState.UNLOCKED if is_set else LockState.LOCKED
             if self._commanded:
                 if ( self._current_state != self._target_state):
-                    if ( datetime.now() > self._commanded_timer + timedelta(seconds = 12) ):
+                    # MODIF ROCLE 18/12/2026 : pas de « bloquee » au bout de
+                    # 12 s pour les Raykube (la Skis room met 20 s) : on attend
+                    # l'annonce de la serrure ; LeSaCa a sa propre limite.
+                    if self._device.product_id in ("hc7n0urm", "y2yaegze", "2ufqcqqi"):
+                        pass
+                    elif ( datetime.now() > self._commanded_timer + timedelta(seconds = 12) ):
                         self._isjammed = True
                         self._commanded = False
                 else:
