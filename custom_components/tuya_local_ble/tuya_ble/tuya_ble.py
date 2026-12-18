@@ -1538,6 +1538,11 @@ class TuyaBLEDevice:
     #                 envoye aucun ordre depuis 20 s ;
     #   manuel      : l'etat change sans ordre ni smartkey depuis 20 s.
     RAYKUBE_FENETRE_S = 20.0
+    # AJOUT ROCLE 18/12/2026 : apres un ordre de LeSaCa, aucun changement d'etat
+    # n'est « manuel » pendant 120 s apres la FIN de l'envoi. La Skis room (relais
+    # Bluetooth) rapporte son nouvel etat tard, parfois apres un etat perime :
+    # 20 s ne suffisaient pas. La smartkey garde sa fenetre de 20 s.
+    RAYKUBE_FENETRE_ORDRE_S = 120.0
 
     def _raykube_pose_origine(self, origine: int) -> TuyaBLEDataPoint:
         self._datapoints._update_from_device(
@@ -1577,11 +1582,11 @@ class TuyaBLEDevice:
         if getattr(self, "_raykube_envoi_en_cours", False):
             return None  # MODIF ROCLE 18/12/2026 : ordre de LeSaCa en cours
         maintenant = time.time()
-        recent = max(
-            getattr(self, "_raykube_commande_ts", 0.0),
-            getattr(self, "_raykube_smartkey_ts", 0.0),
-        )
-        if maintenant - recent < self.RAYKUBE_FENETRE_S:
+        # MODIF ROCLE 18/12/2026 : fenetre de 120 s apres un ordre de LeSaCa,
+        # 20 s apres une smartkey.
+        if maintenant - getattr(self, "_raykube_commande_ts", 0.0) < self.RAYKUBE_FENETRE_ORDRE_S:
+            return None
+        if maintenant - getattr(self, "_raykube_smartkey_ts", 0.0) < self.RAYKUBE_FENETRE_S:
             return None
         return self._raykube_pose_origine(0)
 
