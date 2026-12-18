@@ -1558,6 +1558,8 @@ class TuyaBLEDevice:
             return None
         if data[5:8] != b"\x00\x00\x47":
             return None
+        if getattr(self, "_raykube_envoi_en_cours", False):
+            return None  # MODIF ROCLE 18/12/2026 : echo pendant notre envoi
         maintenant = time.time()
         if maintenant - getattr(self, "_raykube_commande_ts", 0.0) < self.RAYKUBE_FENETRE_S:
             return None  # echo de notre propre deverrouillage
@@ -1572,6 +1574,8 @@ class TuyaBLEDevice:
         self._raykube_dernier_etat = verrouillee
         if precedent is None or precedent == verrouillee:
             return None
+        if getattr(self, "_raykube_envoi_en_cours", False):
+            return None  # MODIF ROCLE 18/12/2026 : ordre de LeSaCa en cours
         maintenant = time.time()
         recent = max(
             getattr(self, "_raykube_commande_ts", 0.0),
@@ -2350,6 +2354,23 @@ class TuyaBLEDevice:
         # AJOUT ROCLE 10/12/2026 : origine « application », posee a l'envoi.
         if self.product_id == "hc7n0urm" and (6 in datapoint_ids or 46 in datapoint_ids):
             self._raykube_note_commande()
+            # MODIF ROCLE 18/12/2026 : la fenetre de 20 s repart aussi a la FIN
+            # de l'envoi. Par le proxy de la Skis room, la connexion peut durer
+            # plus de 20 s : l'etat arrivait apres la fenetre et l'origine
+            # repassait a « manuel » a la fin d'un ordre de LeSaCa.
+            # Pendant l'envoi (connexion comprise), tout changement d'etat
+            # vient de cet ordre.
+            self._raykube_envoi_en_cours = True
+            try:
+                await self._send_datapoints_corps(datapoint_ids)
+            finally:
+                self._raykube_envoi_en_cours = False
+                self._raykube_commande_ts = time.time()
+            return
+        await self._send_datapoints_corps(datapoint_ids)
+
+    async def _send_datapoints_corps(self, datapoint_ids: list[int]) -> None:
+        """Send new values of datapoints to the device (corps d'origine)."""
         if self.product_id in ("hc7n0urm", "y2yaegze", "nglqaett", "qymgyczo", "2ufqcqqi") and 6 in datapoint_ids:
             # This battery lock may be disconnected after Home Assistant startup,
             # so protocol_version can still be unknown here. The FD50 V4 path
